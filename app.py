@@ -6,184 +6,151 @@ from sklearn.model_selection import train_test_split
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, r2_score
 from io import BytesIO
+from datetime import datetime
 
-st.set_page_config(page_title="EduMetric | Student Analytics", page_icon="📊", layout="wide")
-
+st.set_page_config(page_title="EduMetric",page_icon="📘",layout="wide")
 st.markdown("""
 <style>
-.stApp {background: #0b1120; color: #e5e7eb;}
-[data-testid="stSidebar"] {background: #111827;}
-.block-container {padding-top: 2rem; max-width: 1450px;}
-h1,h2,h3 {color:#f8fafc;}
-div[data-testid="stMetric"] {background:#111c31;border:1px solid #24334d;padding:16px;border-radius:14px;}
-div[data-testid="stMetric"] label {color:#94a3b8;}
-div[data-testid="stMetric"] [data-testid="stMetricValue"] {color:#67e8f9;}
-.stButton>button {background:#2563eb;color:white;border:0;border-radius:9px;}
-.small-muted {color:#94a3b8;}
-</style>
-""", unsafe_allow_html=True)
+.stApp{background:radial-gradient(circle at 80% 0%,#172b49,#0b1120 48%);color:#e5e7eb}
+[data-testid="stSidebar"]{background:#111c31}
+.block-container{max-width:1450px;padding-top:2rem}
+[data-testid="stMetric"]{background:#14233a;border:1px solid #2b4162;padding:16px;border-radius:15px}
+[data-testid="stMetricValue"]{color:#67e8f9}
+h1,h2,h3{color:#f8fafc}
+.stButton>button,.stDownloadButton>button{background:linear-gradient(90deg,#2563eb,#0891b2);color:white;border:0;border-radius:9px}
+.hero{padding:24px;border:1px solid #2b4162;border-radius:18px;background:linear-gradient(110deg,#14243c,#102b40)}
+.muted{color:#9caec5}
+</style>""",unsafe_allow_html=True)
 
-DEFAULT = pd.DataFrame({
+REQUIRED=["Attendance_%","Study_Hours_Week","Assignment_Score","Final_Marks"]
+def demo():
+    return pd.DataFrame({
     "Student_ID":[f"STU{i:03d}" for i in range(1,31)],
     "Name":[f"Student {i}" for i in range(1,31)],
     "Department":["CSE","AI&DS","IT"]*10,
     "Attendance_%":[92,78,65,88,71,95,59,83,76,90,68,87,94,73,81,62,89,77,96,70,85,66,91,79,58,93,74,86,69,82],
     "Study_Hours_Week":[12,8,5,11,7,14,4,9,8,13,6,10,15,7,9,5,12,8,16,6,11,5,13,9,4,14,7,10,6,9],
     "Assignment_Score":[88,72,55,84,68,95,48,79,74,91,61,82,97,69,80,52,89,75,98,64,86,57,92,77,45,94,67,83,59,78],
-    "Final_Marks":[86,71,54,82,66,94,46,78,73,90,60,81,96,67,79,50,88,74,97,62,85,56,91,76,43,93,65,82,58,77]
-})
-REQUIRED = ["Attendance_%","Study_Hours_Week","Assignment_Score","Final_Marks"]
+    "Final_Marks":[86,71,54,82,66,94,46,78,73,90,60,81,96,67,79,50,88,74,97,62,85,56,91,76,43,93,65,82,58,77]})
+def clean(d):
+    d=d.copy()
+    for c in REQUIRED:d[c]=pd.to_numeric(d[c],errors="coerce")
+    d=d.dropna(subset=REQUIRED)
+    for c in ["Attendance_%","Assignment_Score","Final_Marks"]:d[c]=d[c].clip(0,100)
+    if "Student_ID" not in d:d["Student_ID"]=[f"STU{i:03}" for i in range(1,len(d)+1)]
+    if "Name" not in d:d["Name"]=d.Student_ID
+    if "Department" not in d:d["Department"]="Other"
+    d["Performance_Level"]=pd.cut(d.Final_Marks,[-.01,49.99,74.99,100],labels=["Needs Support","Good","Excellent"])
+    return d.reset_index(drop=True)
+def pdf_report(r):
+    from reportlab.lib.pagesizes import A4
+    from reportlab.platypus import SimpleDocTemplate,Paragraph,Spacer,Table,TableStyle
+    from reportlab.lib import colors
+    from reportlab.lib.styles import getSampleStyleSheet
+    b=BytesIO();doc=SimpleDocTemplate(b,pagesize=A4);s=getSampleStyleSheet()
+    story=[Paragraph("EduMetric — Student Performance Report",s["Title"]),Spacer(1,18)]
+    rows=[["Student ID",str(r.Student_ID)],["Name",str(r.Name)],["Department",str(r.Department)],
+    ["Attendance",f"{r['Attendance_%']:.1f}%"],["Study hours/week",str(r.Study_Hours_Week)],
+    ["Assignment score",str(r.Assignment_Score)],["Final marks",str(r.Final_Marks)],["Category",str(r.Performance_Level)]]
+    t=Table(rows,colWidths=[150,300]);t.setStyle(TableStyle([("GRID",(0,0),(-1,-1),.5,colors.grey),("BACKGROUND",(0,0),(0,-1),colors.lightblue),("PADDING",(0,0),(-1,-1),9)]))
+    story += [t,Spacer(1,18),Paragraph("Generated for academic demonstration. This report is not a formal academic decision.",s["BodyText"])]
+    doc.build(story);b.seek(0);return b
 
-def clean_data(df):
-    df=df.copy()
-    for c in REQUIRED:
-        if c in df.columns: df[c]=pd.to_numeric(df[c], errors="coerce")
-    df=df.dropna(subset=[c for c in REQUIRED if c in df.columns])
-    return df
-
-st.sidebar.title("📊 EduMetric")
-st.sidebar.caption("Student Performance Analytics")
-page=st.sidebar.radio("NAVIGATION", ["Overview","Explore Data","Student Lookup","Performance Prediction","About Project"])
-st.sidebar.markdown("---")
-st.sidebar.caption("B.Tech CSE | Data Science & Analytics")
-
-st.title("EduMetric")
-st.markdown("<p class='small-muted'>Student Performance Analytics & Prediction System</p>", unsafe_allow_html=True)
-
-uploaded=st.sidebar.file_uploader("Upload student CSV (optional)", type=["csv"])
-if uploaded:
-    try:
-        raw=pd.read_csv(uploaded)
-        st.sidebar.success("CSV uploaded")
-    except Exception as e:
-        st.sidebar.error(f"Could not read CSV: {e}")
-        raw=DEFAULT.copy()
-else:
-    raw=DEFAULT.copy()
-
-df=clean_data(raw)
-missing=[c for c in REQUIRED if c not in df.columns]
-if missing:
-    st.error("Your CSV is missing required columns: "+", ".join(missing))
-    st.info("Required columns: Attendance_%, Study_Hours_Week, Assignment_Score, Final_Marks. Optional: Student_ID, Name, Department.")
-    st.stop()
-if df.empty:
-    st.error("No valid rows found. Check that the required columns contain numeric values.")
-    st.stop()
-if "Student_ID" not in df: df["Student_ID"]=[f"STU{i:03d}" for i in range(1,len(df)+1)]
-if "Name" not in df: df["Name"]=df["Student_ID"]
-if "Department" not in df: df["Department"]="Not specified"
-df["Performance_Level"]=pd.cut(df["Final_Marks"], bins=[-0.01,49.99,74.99,100], labels=["Needs Support","Good","Excellent"])
-
-if page=="Overview":
-    st.subheader("Academic overview")
-    a,b,c,d=st.columns(4)
-    a.metric("Students",f"{len(df):,}")
-    b.metric("Average marks",f"{df.Final_Marks.mean():.1f}/100")
-    c.metric("Avg. attendance",f"{df['Attendance_%'].mean():.1f}%")
-    d.metric("Avg. study hours",f"{df.Study_Hours_Week.mean():.1f} hrs/week")
-    left,right=st.columns(2)
-    with left:
-        st.markdown("### Marks distribution")
-        fig=px.histogram(df,x="Final_Marks",nbins=12,color_discrete_sequence=["#38bdf8"])
-        fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)",height=330)
-        st.plotly_chart(fig,use_container_width=True)
-    with right:
-        st.markdown("### Performance categories")
-        counts=df["Performance_Level"].value_counts().rename_axis("Level").reset_index(name="Students")
-        fig=px.pie(counts,names="Level",values="Students",hole=.55,color_discrete_sequence=["#f59e0b","#3b82f6","#22c55e"])
-        fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",height=330)
-        st.plotly_chart(fig,use_container_width=True)
-    st.markdown("### Attendance and marks")
-    fig=px.scatter(df,x="Attendance_%",y="Final_Marks",color="Department",hover_name="Name",size="Study_Hours_Week")
-    fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)",height=380)
-    st.plotly_chart(fig,use_container_width=True)
-    st.markdown("### Students who may need academic support")
-    support=df[df.Final_Marks<50][["Student_ID","Name","Department","Attendance_%","Final_Marks"]]
-    if support.empty: st.success("No students are currently below 50 marks in this dataset.")
-    else: st.dataframe(support,use_container_width=True,hide_index=True)
-
-elif page=="Explore Data":
-    st.subheader("Explore and filter student records")
-    dep=st.multiselect("Department",sorted(df.Department.astype(str).unique()),default=sorted(df.Department.astype(str).unique()))
-    low,high=st.slider("Final marks range",0,100,(0,100))
-    filtered=df[df.Department.astype(str).isin(dep)&df.Final_Marks.between(low,high)]
-    st.caption(f"{len(filtered)} of {len(df)} records")
-    st.dataframe(filtered,use_container_width=True,hide_index=True)
-    st.markdown("### Subject-independent academic indicators")
-    fig=px.box(filtered,x="Department",y="Final_Marks",color="Department")
-    fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)")
-    st.plotly_chart(fig,use_container_width=True)
-    st.download_button("Download filtered data",filtered.to_csv(index=False).encode("utf-8"),"student_analysis.csv","text/csv")
-
-elif page=="Student Lookup":
-    st.subheader("Individual student profile")
-    choices=df["Student_ID"].astype(str).tolist()
-    sid=st.selectbox("Choose student",choices,format_func=lambda x: f"{x} — {df.loc[df.Student_ID.astype(str)==x,'Name'].iloc[0]}")
-    row=df[df.Student_ID.astype(str)==sid].iloc[0]
-    x1,x2,x3=st.columns(3)
-    x1.metric("Final marks",f"{row.Final_Marks:.0f}/100")
-    x2.metric("Attendance",f"{row['Attendance_%']:.0f}%")
-    x3.metric("Study hours",f"{row.Study_Hours_Week:.1f}/week")
-    st.markdown("### Academic indicators")
-    chart=pd.DataFrame({"Indicator":["Attendance (%)","Assignment score","Final marks"],"Score":[row["Attendance_%"],row.Assignment_Score,row.Final_Marks]})
-    fig=px.bar(chart,x="Indicator",y="Score",text_auto=".0f",color="Indicator",color_discrete_sequence=["#38bdf8","#818cf8","#34d399"])
-    fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)",showlegend=False,yaxis_range=[0,100])
-    st.plotly_chart(fig,use_container_width=True)
-    st.info(f"Performance category: {row.Performance_Level}")
-
-elif page=="Performance Prediction":
-    st.subheader("Estimate academic performance")
-    st.write("A Random Forest regression model is trained on the currently loaded dataset. Use the estimate as a learning demonstration, not as a formal academic decision.")
-    features=["Attendance_%","Study_Hours_Week","Assignment_Score"]
-    if len(df)<8:
-        st.warning("At least 8 valid student records are recommended to train this demonstration model.")
+if "records" not in st.session_state:st.session_state.records=demo()
+if "admin" not in st.session_state:st.session_state.admin=False
+st.sidebar.title("📘 EduMetric")
+st.sidebar.caption("STUDENT PERFORMANCE INTELLIGENCE")
+page=st.sidebar.radio("NAVIGATION",["Overview","Explore Analytics","Student Management","Student Reports","Performance Prediction","About"])
+with st.sidebar.expander("Admin login"):
+    st.caption("Demo credentials: admin / EduMetric@123")
+    if not st.session_state.admin:
+        u=st.text_input("Username");p=st.text_input("Password",type="password")
+        if st.button("Sign in"):
+            if u=="admin" and p=="EduMetric@123":st.session_state.admin=True;st.success("Signed in");st.rerun()
+            else:st.error("Incorrect credentials")
     else:
-        X=df[features]; y=df["Final_Marks"]
-        X_train,X_test,y_train,y_test=train_test_split(X,y,test_size=.25,random_state=42)
-        model=RandomForestRegressor(n_estimators=150,random_state=42)
-        model.fit(X_train,y_train)
-        pred=model.predict(X_test)
-        m1,m2=st.columns(2)
-        m1.metric("Mean absolute error",f"{mean_absolute_error(y_test,pred):.2f} marks")
-        m2.metric("Test R²",f"{r2_score(y_test,pred):.2f}")
-        st.caption("Metrics are calculated on a small holdout sample and may vary with the uploaded dataset.")
-        st.markdown("### Try a sample prediction")
-        p1,p2,p3=st.columns(3)
-        attendance=p1.slider("Attendance (%)",0,100,80)
-        hours=p2.slider("Study hours per week",0,40,10)
-        assignment=p3.slider("Assignment score",0,100,75)
-        if st.button("Estimate final marks"):
-            estimate=float(model.predict(pd.DataFrame([[attendance,hours,assignment]],columns=features))[0])
-            estimate=float(np.clip(estimate,0,100))
-            st.success(f"Estimated final marks: {estimate:.1f} / 100")
-            st.progress(int(estimate))
-            st.caption("This is an educational estimate, not a guaranteed result.")
-        importances=pd.DataFrame({"Feature":features,"Importance":model.feature_importances_}).sort_values("Importance",ascending=False)
-        st.markdown("### Model feature importance")
-        fig=px.bar(importances,x="Importance",y="Feature",orientation="h",color="Importance",color_continuous_scale="Blues")
-        fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)")
-        st.plotly_chart(fig,use_container_width=True)
+        st.success("Admin session active")
+        if st.button("Sign out"):st.session_state.admin=False;st.rerun()
+with st.sidebar.expander("Dataset upload"):
+    f=st.file_uploader("Upload CSV",type="csv")
+    if f and st.button("Load CSV"):
+        x=pd.read_csv(f);missing=[c for c in REQUIRED if c not in x]
+        if missing:st.error("Missing columns: "+", ".join(missing))
+        else:st.session_state.records=clean(x);st.success("Loaded for this session");st.rerun()
+    if st.button("Restore sample data"):st.session_state.records=demo();st.rerun()
 
-else:
-    st.subheader("About EduMetric")
-    st.write("EduMetric is a beginner-level academic project demonstrating data cleaning, exploratory data analysis, visualization, filtering and supervised machine learning.")
-    st.markdown("""
-    **Project objectives**
-    - Convert student records into useful summaries.
-    - Visualize marks, attendance and study patterns.
-    - Highlight records that may benefit from additional academic support.
-    - Demonstrate regression-based performance estimation.
-
-    **Dataset columns**
-    - `Student_ID`, `Name`, `Department`
-    - `Attendance_%`, `Study_Hours_Week`
-    - `Assignment_Score`, `Final_Marks`
-
-    **Important:** The included dataset is synthetic sample data created for demonstration. Replace it with authorized, anonymized data for a real study. Do not use predictions as the sole basis for decisions about students.
-    """)
-    st.markdown("### Preview dataset")
+df=clean(st.session_state.records)
+st.markdown('<div class="hero"><h1>EduMetric</h1><p class="muted">Student Performance Analytics & Prediction System</p></div>',unsafe_allow_html=True)
+if page=="Overview":
+    a,b,c,d=st.columns(4)
+    a.metric("Total students",len(df));b.metric("Average marks",f"{df.Final_Marks.mean():.1f}/100");c.metric("Attendance",f"{df['Attendance_%'].mean():.1f}%");d.metric("Study hours",f"{df.Study_Hours_Week.mean():.1f}/week")
+    x,y=st.columns(2)
+    with x:st.plotly_chart(px.histogram(df,x="Final_Marks",nbins=12,title="Final marks distribution",template="plotly_dark"),use_container_width=True)
+    with y:st.plotly_chart(px.pie(df,names="Performance_Level",title="Performance categories",hole=.5,template="plotly_dark"),use_container_width=True)
+    st.plotly_chart(px.scatter(df,x="Attendance_%",y="Final_Marks",color="Department",size="Study_Hours_Week",hover_name="Name",template="plotly_dark",title="Attendance vs marks"),use_container_width=True)
+    st.subheader("Students who may need support")
+    st.dataframe(df[df.Final_Marks<50][["Student_ID","Name","Department","Final_Marks","Attendance_%"]],use_container_width=True,hide_index=True)
+elif page=="Explore Analytics":
+    deps=st.multiselect("Departments",sorted(df.Department.astype(str).unique()),default=sorted(df.Department.astype(str).unique()))
+    lo,hi=st.slider("Marks range",0,100,(0,100))
+    v=df[df.Department.astype(str).isin(deps)&df.Final_Marks.between(lo,hi)]
+    st.dataframe(v,use_container_width=True,hide_index=True)
+    x,y=st.columns(2)
+    with x:st.plotly_chart(px.box(v,x="Department",y="Final_Marks",color="Department",template="plotly_dark"),use_container_width=True)
+    with y:st.plotly_chart(px.imshow(v[REQUIRED].corr(),text_auto=".2f",color_continuous_scale="Blues",title="Indicator correlation",template="plotly_dark"),use_container_width=True)
+    st.download_button("Download filtered CSV",v.to_csv(index=False).encode(),"student_analysis.csv","text/csv")
+elif page=="Student Management":
+    st.info("Admin access required. Changes are temporary to this running session; download a backup to preserve them.")
+    if not st.session_state.admin:st.warning("Sign in using the demo credentials in the sidebar.")
+    else:
+        with st.form("add"):
+            st.subheader("Add student")
+            c1,c2,c3=st.columns(3);sid=c1.text_input("Student ID");name=c2.text_input("Name");dep=c3.selectbox("Department",["CSE","AI&DS","IT","Other"])
+            c4,c5,c6,c7=st.columns(4);att=c4.number_input("Attendance %",0.,100.,80.);hrs=c5.number_input("Study hours/week",0.,60.,10.);ass=c6.number_input("Assignment score",0.,100.,75.);marks=c7.number_input("Final marks",0.,100.,75.)
+            submitted=st.form_submit_button("Add student")
+        if submitted:
+            if not sid.strip() or not name.strip():st.error("Enter Student ID and name.")
+            elif sid in df.Student_ID.astype(str).values:st.error("Student ID already exists.")
+            else:
+                new=pd.DataFrame([{"Student_ID":sid,"Name":name,"Department":dep,"Attendance_%":att,"Study_Hours_Week":hrs,"Assignment_Score":ass,"Final_Marks":marks}])
+                st.session_state.records=pd.concat([df.drop(columns=["Performance_Level"]),new],ignore_index=True);st.success("Added");st.rerun()
+        if len(df):
+            target=st.selectbox("Student to remove",df.Student_ID.astype(str).tolist())
+            if st.button("Remove selected student"):
+                st.session_state.records=df[df.Student_ID.astype(str)!=target].drop(columns=["Performance_Level"]);st.rerun()
     st.dataframe(df,use_container_width=True,hide_index=True)
+    st.download_button("Download data backup CSV",df.drop(columns=["Performance_Level"]).to_csv(index=False).encode(),"student_data_backup.csv","text/csv")
+elif page=="Student Reports":
+    sid=st.selectbox("Select student",df.Student_ID.astype(str).tolist())
+    r=df[df.Student_ID.astype(str)==sid].iloc[0]
+    c1,c2,c3=st.columns(3);c1.metric("Final marks",f"{r.Final_Marks}/100");c2.metric("Attendance",f"{r['Attendance_%']}%");c3.metric("Category",str(r.Performance_Level))
+    st.plotly_chart(px.bar(pd.DataFrame({"Metric":["Attendance","Assignment","Final marks"],"Score":[r["Attendance_%"],r.Assignment_Score,r.Final_Marks]}),x="Metric",y="Score",color="Metric",template="plotly_dark"),use_container_width=True)
+    try:st.download_button("Download PDF report",pdf_report(r),f"EduMetric_{sid}.pdf","application/pdf")
+    except Exception as e:st.warning("PDF generation unavailable: "+str(e))
+elif page=="Performance Prediction":
+    st.caption("Educational estimate only — not a guaranteed result or formal academic decision.")
+    if len(df)<8:st.warning("At least 8 rows are recommended.")
+    else:
+        X=df[["Attendance_%","Study_Hours_Week","Assignment_Score"]];y=df.Final_Marks
+        xt,xv,yt,yv=train_test_split(X,y,test_size=.25,random_state=42)
+        model=RandomForestRegressor(n_estimators=150,random_state=42).fit(xt,yt);pred=model.predict(xv)
+        a,b=st.columns(2);a.metric("Mean absolute error",f"{mean_absolute_error(yv,pred):.2f}");b.metric("Test R²",f"{r2_score(yv,pred):.2f}")
+        c1,c2,c3=st.columns(3);att=c1.slider("Attendance %",0,100,80);hrs=c2.slider("Study hours/week",0,40,10);ass=c3.slider("Assignment score",0,100,75)
+        if st.button("Predict marks"):
+            score=float(np.clip(model.predict(pd.DataFrame([[att,hrs,ass]],columns=X.columns))[0],0,100));st.success(f"Estimated final marks: {score:.1f}/100");st.progress(int(score))
+        st.plotly_chart(px.bar(pd.DataFrame({"Feature":X.columns,"Importance":model.feature_importances_}),x="Importance",y="Feature",orientation="h",template="plotly_dark"),use_container_width=True)
+else:
+    st.subheader("Project information")
+    st.write("EduMetric is a B.Tech Data Science & Analytics prototype demonstrating data cleaning, visualization, record management, PDF reporting and regression.")
+    st.markdown("""
+    **Required CSV columns:** `Attendance_%`, `Study_Hours_Week`, `Assignment_Score`, `Final_Marks`. Optional: `Student_ID`, `Name`, `Department`.
 
+    **Demo login:** `admin` / `EduMetric@123`. This is demonstration-only authentication, not production security.
+
+    **Data storage:** Uploaded and edited records last only for the current running session. Download the CSV backup to keep changes. Permanent storage requires a database.
+
+    **Privacy:** The included sample records are synthetic. Use anonymized data and never rely on model predictions alone for student decisions.
+    """)
+    st.dataframe(df,use_container_width=True,hide_index=True)
 st.markdown("---")
-st.caption("EduMetric • B.Tech Academic Project Prototype • Built with Python, Streamlit, Pandas, Plotly and Scikit-learn")
+st.caption("EduMetric • B.Tech Project • Python | Streamlit | Pandas | Plotly | Scikit-learn")
